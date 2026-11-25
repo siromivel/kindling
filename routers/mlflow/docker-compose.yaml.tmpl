@@ -28,8 +28,10 @@ services:
     image: ${MLFLOW_IMAGE:?set MLFLOW_IMAGE in .env}
     ports:
       # Loopback only by default: the gateway holds provider credentials and
-      # has no auth unless you enable it.
-      - "${MLFLOW_BIND:-127.0.0.1}:${MLFLOW_PORT:-5050}:5000"
+      # has no auth unless you enable it. The container listens on the same
+      # port as the host, because the MLflow Assistant calls the gateway back
+      # at whatever URL the browser used (e.g. http://127.0.0.1:5050).
+      - "${MLFLOW_BIND:-127.0.0.1}:${MLFLOW_PORT:-5050}:${MLFLOW_PORT:-5050}"
     environment:
       # Encrypts stored provider credentials. Changing it makes them unreadable.
       MLFLOW_CRYPTO_KEK_PASSPHRASE: ${MLFLOW_CRYPTO_KEK_PASSPHRASE:?set MLFLOW_CRYPTO_KEK_PASSPHRASE in .env}
@@ -37,13 +39,21 @@ services:
       # these in .env when kindling.yaml uses one.
       MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS: ${MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS:-false}
       MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES: ${MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES:-https}
+      # The MLflow Assistant (the UI's chat panel) only serves loopback
+      # clients, and behind Docker's port forwarding the browser never is one.
+      # Remote mode lets the browser in. Forcing the sandbox on means the
+      # Assistant's shell commands would run in a separate container, but
+      # there's no Docker in here, so they fail. That's deliberate: this
+      # container holds the KEK passphrase.
+      MLFLOW_ENABLE_REMOTE_ASSISTANT: ${MLFLOW_ENABLE_REMOTE_ASSISTANT:-true}
+      MLFLOW_ENABLE_ASSISTANT_SANDBOX: ${MLFLOW_ENABLE_ASSISTANT_SANDBOX:-true}
     # Configure the server with flags: `mlflow server` overwrites the matching
     # MLFLOW_* variables with its own defaults before starting workers.
     command:
       - mlflow
       - server
       - --host=0.0.0.0
-      - --port=5000
+      - --port=${MLFLOW_PORT:-5050}
       - --backend-store-uri=postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
       - --artifacts-destination=/mlartifacts
       # Each worker caches endpoint settings this long, so it's how long
@@ -52,11 +62,16 @@ services:
       - --secrets-cache-ttl=${MLFLOW_SECRETS_CACHE_TTL:-10}
 {{- if .Edge}}
       # MLflow 3.17's default Host allowlist (DNS rebinding protection), plus
-      # mlflow:5000, the name the edge uses. The flag replaces the defaults.
-      - --allowed-hosts=mlflow:5000,localhost,127.0.0.1,[::1],0.0.0.0,localhost:*,127.0.0.1:*,[[]::1]:*,0.0.0.0:*,192.168.*,10.*,172.16.*,172.17.*,172.18.*,172.19.*,172.20.*,172.21.*,172.22.*,172.23.*,172.24.*,172.25.*,172.26.*,172.27.*,172.28.*,172.29.*,172.30.*,172.31.*,fc00:*,fd00:*
+      # the name the edge uses. The flag replaces the defaults.
+      - --allowed-hosts=mlflow:${MLFLOW_PORT:-5050},localhost,127.0.0.1,[::1],0.0.0.0,localhost:*,127.0.0.1:*,[[]::1]:*,0.0.0.0:*,192.168.*,10.*,172.16.*,172.17.*,172.18.*,172.19.*,172.20.*,172.21.*,172.22.*,172.23.*,172.24.*,172.25.*,172.26.*,172.27.*,172.28.*,172.29.*,172.30.*,172.31.*,fc00:*,fd00:*
 {{- end}}
     volumes:
       - mlartifacts:/mlartifacts
+    configs:
+      # Points the Assistant at the gateway, using its first endpoint by name.
+      # Otherwise it picks a coding-agent CLI that can't run here.
+      - source: mlflow-assistant
+        target: /root/.mlflow/assistant/config.json
     extra_hosts:
       # Lets the gateway reach model servers on the Docker host (built in on
       # Docker Desktop, needed on Linux).
@@ -65,7 +80,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${MLFLOW_PORT:-5050}/health')"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -84,7 +99,7 @@ services:
       - serve
       - -f=/etc/kindling/kindling.yaml
       - -listen=0.0.0.0:5060
-      - -router-url=http://mlflow:5000
+      - -router-url=http://mlflow:${MLFLOW_PORT:-5050}
 {{- if .PII}}
       - -presidio-url=http://presidio-analyzer:3000
 {{- end}}
@@ -125,6 +140,11 @@ services:
       start_period: 20s
     restart: unless-stopped
 {{- end}}
+
+configs:
+  mlflow-assistant:
+    content: |
+      {"providers": {"mlflow_gateway": {"selected": true}}}
 
 volumes:
   pgdata:

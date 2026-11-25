@@ -125,7 +125,13 @@ func TestValidate(t *testing.T) {
 		}, "not supported"},
 		{"localhost", func(s *Spec) {
 			s.Connections["local"] = Connection{Type: OpenAICompatible, BaseURL: "http://localhost:8000/v1"}
-		}, "warning: connections.local.base_url: localhost"},
+		}, "error: connections.local.base_url: localhost is the router's own container"},
+		{"loopback ip", func(s *Spec) {
+			s.Connections["local"] = Connection{Type: "ollama", BaseURL: "http://127.0.0.1:11434/v1"}
+		}, "error: connections.local.base_url: 127.0.0.1"},
+		{"no path", func(s *Spec) {
+			s.Connections["local"] = Connection{Type: "ollama", BaseURL: "http://host.docker.internal:8000/"}
+		}, "warning: connections.local.base_url: has no path, so requests go to http://host.docker.internal:8000/chat/completions"},
 		{"bad name", func(s *Spec) { s.Endpoints["my chat"] = s.Endpoints["chat"] }, `endpoints.my chat: name must match`},
 		{"unknown connection", func(s *Spec) { s.Models["gpt"] = Model{Connection: "nope", Model: "x"} }, `unknown connection "nope"`},
 		{"unknown model", func(s *Spec) { s.Endpoints["x"] = Endpoint{Route: []Target{{Model: "nope"}}} }, `unknown model "nope"`},

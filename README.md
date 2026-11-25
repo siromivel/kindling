@@ -244,6 +244,15 @@ interface already supports response-phase and streaming stages.
 
 ## MLflow notes
 
+- **Testing an endpoint from the UI.** In the MLflow UI, open the endpoint under
+  AI Gateway and click **Try in Browser** to send it a request. The Assistant
+  (the chat panel) also works, through the gateway's first endpoint by name. It
+  can't run shell commands: the compose file keeps it from executing anything
+  inside the MLflow container, which holds the credential passphrase.
+- **Local servers live at `host.docker.internal`, not `127.0.0.1`.** The gateway
+  runs in a container, so `127.0.0.1` is the container itself; `kindling validate`
+  rejects it. OpenAI-compatible servers also need their path, usually `/v1`:
+  the gateway appends `/chat/completions` to `base_url`.
 - **Changes take up to ~10s to reach every worker.** Each MLflow server worker
   caches endpoint settings. The compose file sets the cache TTL to MLflow's
   minimum (`MLFLOW_SECRETS_CACHE_TTL=10`; MLflow's default is 60s).
@@ -254,7 +263,7 @@ interface already supports response-phase and streaming stages.
   Firewall the port if this machine is on an untrusted network.
 - **The edge needs an extra allowed host.** MLflow rejects Host headers it doesn't
   know (DNS rebinding protection). With the edge, the compose file passes
-  `--allowed-hosts` with MLflow's defaults plus `mlflow:5000`. Update that list
+  `--allowed-hosts` with MLflow's defaults plus `mlflow:$MLFLOW_PORT`. Update that list
   if you bump MLflow and its defaults change.
 - **"Failed to send trace" warnings are harmless.** With usage tracking on, MLflow
   logs this for gateway requests, but the traces and their spans are still stored

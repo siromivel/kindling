@@ -410,6 +410,18 @@ func (c *composeStack) compose(args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// trackingURI is the MLflow server as seen from inside its own container,
+// which listens on MLFLOW_PORT.
+func (c *composeStack) trackingURI() string {
+	c.t.Helper()
+	env, err := spec.ReadDotenv(filepath.Join(c.dir, ".env"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	port, _ := env.Lookup("MLFLOW_PORT")
+	return "http://localhost:" + port
+}
+
 func (c *composeStack) up() {
 	c.t.Helper()
 	c.pull()
@@ -474,11 +486,11 @@ func (c *composeStack) traceSpans(experiment string) []int {
 	c.t.Helper()
 	script := fmt.Sprintf(`
 import json, mlflow
-mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_tracking_uri(%q)
 exp = mlflow.get_experiment_by_name(%q)
 traces = mlflow.search_traces(experiment_ids=[exp.experiment_id], return_type="list", max_results=500) if exp else []
 print(json.dumps([len(t.data.spans) for t in traces]))
-`, experiment)
+`, c.trackingURI(), experiment)
 	out, err := c.compose("exec", "-T", "mlflow", "python", "-c", script)
 	if err != nil {
 		c.t.Fatalf("reading traces: %v\n%s", err, out)

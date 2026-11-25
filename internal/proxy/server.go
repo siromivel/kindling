@@ -27,7 +27,7 @@ const TraceHeader = "X-Kindling-Trace-Id"
 
 type Config struct {
 	// Upstream is the router's OpenAI-compatible base URL, e.g.
-	// http://mlflow:5000/gateway/mlflow/v1.
+	// http://mlflow:5050/gateway/mlflow/v1.
 	Upstream string
 	// Chain returns the chain for a request's model.
 	Chain func(model string) *middleware.Chain

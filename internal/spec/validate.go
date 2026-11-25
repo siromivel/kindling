@@ -106,7 +106,12 @@ func (s *Spec) Validate() []Problem {
 		if c.BaseURL != "" {
 			if u := checkURL(add, path+".base_url", c.BaseURL); u != nil {
 				if host := u.Hostname(); host == "localhost" || net.ParseIP(host).IsLoopback() {
-					add(Warning, path+".base_url", "%s is the router's own container when it runs in Docker; use host.docker.internal to reach the host", host)
+					add(Error, path+".base_url", "%s is the router's own container, not this machine; use host.docker.internal to reach a server on the host", host)
+				}
+				// Clients append /chat/completions to the base URL, and
+				// OpenAI-compatible servers almost never serve at the root.
+				if (c.Type == OpenAICompatible || c.Type == "ollama") && strings.Trim(u.Path, "/") == "" {
+					add(Warning, path+".base_url", "has no path, so requests go to %s/chat/completions; OpenAI-compatible servers usually serve under /v1", strings.TrimRight(c.BaseURL, "/"))
 				}
 			}
 		}

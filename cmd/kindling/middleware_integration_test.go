@@ -447,7 +447,7 @@ func (c *composeStack) trace(traceID string) (map[string]map[string]any, string)
 	c.t.Helper()
 	script := fmt.Sprintf(`
 import json, mlflow
-mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_tracking_uri(%q)
 try:
     t = mlflow.get_trace("tr-%s")
 except Exception:
@@ -456,7 +456,7 @@ if t is None:
     print("null")
 else:
     print(json.dumps({"spans": {s.name: s.attributes for s in t.data.spans}, "raw": t.to_json()}))
-`, traceID)
+`, c.trackingURI(), traceID)
 	out, err := c.compose("exec", "-T", "mlflow", "python", "-c", script)
 	if err != nil {
 		c.t.Fatalf("reading trace: %v\n%s", err, out)

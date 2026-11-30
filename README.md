@@ -236,6 +236,8 @@ interface already supports response-phase and streaming stages.
   auth in front of it. The edge listens on `127.0.0.1` too (`KINDLING_PROXY_BIND`).
 - **Encrypted credentials.** API keys are encrypted at rest with
   `MLFLOW_CRYPTO_KEK_PASSPHRASE`. Back it up: if it's lost, the stored keys are unreadable.
+- **Secrets stay off command lines.** Any local user can read those with `ps`, so
+  containers get the Postgres password and passphrase through their environment.
 - **Private networks are opt-in.** MLflow refuses to call private or plain-`http`
   addresses unless told to. When `kindling.yaml` has a local server, `kindling apply`
   turns on the two settings in `.env` that allow it and tells you to restart.

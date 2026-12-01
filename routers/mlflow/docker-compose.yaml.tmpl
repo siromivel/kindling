@@ -33,6 +33,9 @@ services:
       # at whatever URL the browser used (e.g. http://127.0.0.1:5050).
       - "${MLFLOW_BIND:-127.0.0.1}:${MLFLOW_PORT:-5050}:${MLFLOW_PORT:-5050}"
     environment:
+      # Holds the database password, so it's not a flag: any user on the host
+      # can read a process's command line.
+      MLFLOW_BACKEND_STORE_URI: postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
       # Encrypts stored provider credentials. Changing it makes them unreadable.
       MLFLOW_CRYPTO_KEK_PASSPHRASE: ${MLFLOW_CRYPTO_KEK_PASSPHRASE:?set MLFLOW_CRYPTO_KEK_PASSPHRASE in .env}
       # Needed to reach local model servers (Ollama, vLLM, ...); kindling sets
@@ -47,14 +50,14 @@ services:
       # container holds the KEK passphrase.
       MLFLOW_ENABLE_REMOTE_ASSISTANT: ${MLFLOW_ENABLE_REMOTE_ASSISTANT:-true}
       MLFLOW_ENABLE_ASSISTANT_SANDBOX: ${MLFLOW_ENABLE_ASSISTANT_SANDBOX:-true}
-    # Configure the server with flags: `mlflow server` overwrites the matching
-    # MLFLOW_* variables with its own defaults before starting workers.
+    # Configure the server with flags, except for secrets: `mlflow server`
+    # overwrites most matching MLFLOW_* variables with its own defaults before
+    # starting workers.
     command:
       - mlflow
       - server
       - --host=0.0.0.0
       - --port=${MLFLOW_PORT:-5050}
-      - --backend-store-uri=postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
       - --artifacts-destination=/mlartifacts
       # Each worker caches endpoint settings this long, so it's how long
       # `kindling apply` changes take to reach every worker. 10 is MLflow's

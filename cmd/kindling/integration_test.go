@@ -1,7 +1,7 @@
 //go:build integration
 
-// Integration tests run the real stack from `kindling init` (MLflow + Postgres
-// in Docker) and drive it through the CLI, with a stub OpenAI-compatible server
+// Integration tests run the real stacks from `kindling init` (MLflow or LiteLLM,
+// with Postgres, in Docker) and drive it through the CLI, with a stub OpenAI-compatible server
 // standing in for model providers. They need Docker with compose v2:
 //
 //	go test -tags integration -timeout 20m ./cmd/kindling
@@ -281,11 +281,25 @@ func assertNoChanges(t *testing.T, path string) {
 // that answered it.
 func chat(t *testing.T, baseURL, endpoint string) string {
 	t.Helper()
+	return chatAt(t, baseURL+"/gateway/mlflow/v1", "", endpoint)
+}
+
+// chatAt is chat for any OpenAI-compatible base URL, with an optional key.
+func chatAt(t *testing.T, baseURL, key, endpoint string) string {
+	t.Helper()
 	body, _ := json.Marshal(map[string]any{
 		"model":    endpoint,
 		"messages": []map[string]string{{"role": "user", "content": "hi"}},
 	})
-	resp, err := http.Post(baseURL+"/gateway/mlflow/v1/chat/completions", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +372,8 @@ func startStub(t *testing.T) *stubServer {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"id": "stub", "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
+			// Unique, because LiteLLM keys its spend logs by response ID.
+			"id": "stub-" + randomSuffix(), "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
 			"choices": []map[string]any{{
 				"index": 0, "finish_reason": "stop",
 				"message": map[string]string{"role": "assistant", "content": "from " + req.Model},
@@ -505,8 +520,8 @@ print(json.dumps([len(t.data.spans) for t in traces]))
 
 func (c *composeStack) down() {
 	if c.t.Failed() {
-		logs, _ := c.compose("logs", "--tail=50", "mlflow")
-		c.t.Logf("mlflow logs:\n%s", logs)
+		logs, _ := c.compose("logs", "--tail=50")
+		c.t.Logf("logs:\n%s", logs)
 	}
 	if os.Getenv("KINDLING_IT_KEEP") != "" {
 		c.t.Logf("leaving compose project %s running in %s", c.project, c.dir)

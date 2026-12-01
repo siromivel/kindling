@@ -91,6 +91,65 @@ func TestInitCompose(t *testing.T) {
 	})
 }
 
+func TestInitLiteLLM(t *testing.T) {
+	dir := t.TempDir()
+	if err := runInit([]string{"-dir", dir, "-router", "litellm"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(composeServices(t, dir), " "); got != "litellm postgres" {
+		t.Errorf("services = %s", got)
+	}
+	env, err := spec.ReadDotenv(filepath.Join(dir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"POSTGRES_PASSWORD", "LITELLM_SALT_KEY"} {
+		if len(env[key]) != 64 {
+			t.Errorf("%s = %q, want a generated secret", key, env[key])
+		}
+	}
+	if key := env["LITELLM_MASTER_KEY"]; !strings.HasPrefix(key, "sk-") || len(key) != 67 {
+		t.Errorf("LITELLM_MASTER_KEY = %q, want a generated sk- key", key)
+	}
+	if err := runValidate([]string{"-f", filepath.Join(dir, "kindling.yaml")}); err != nil {
+		t.Errorf("starter kindling.yaml: %v", err)
+	}
+
+	// The kept kindling.yaml decides from then on.
+	if err := runInit([]string{"-dir", dir, "-compose"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(composeServices(t, dir), " "); got != "litellm postgres" {
+		t.Errorf("services after -compose = %s", got)
+	}
+	for _, args := range [][]string{{"-router", "mlflow"}, {"-router", "mlflow", "-compose", "-force"}} {
+		if err := runInit(append([]string{"-dir", dir}, args...)); err == nil || !strings.Contains(err.Error(), "already has router.type litellm") {
+			t.Errorf("init %v over a litellm kindling.yaml: %v", args, err)
+		}
+	}
+	if err := runInit([]string{"-dir", dir, "-router", "mlflow", "-force"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(composeServices(t, dir), " "); got != "mlflow postgres" {
+		t.Errorf("services after -force = %s", got)
+	}
+	if err := runInit([]string{"-dir", t.TempDir(), "-router", "nope"}); err == nil || !strings.Contains(err.Error(), "supported: litellm, mlflow") {
+		t.Errorf("unknown router: %v", err)
+	}
+}
+
+// -force replaces a kindling.yaml that doesn't parse; without it, that's an error.
+func TestInitForceReplacesBrokenSpec(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "kindling.yaml"), []byte("nope: ["), 0o644)
+	if err := runInit([]string{"-dir", dir}); err == nil {
+		t.Error("init over a broken kindling.yaml should fail")
+	}
+	if err := runInit([]string{"-dir", dir, "-force"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestEdgeChains runs requests through newEdge to check that each endpoint
 // gets its own chain: the selected policy, and stages disabled by overrides.
 func TestEdgeChains(t *testing.T) {

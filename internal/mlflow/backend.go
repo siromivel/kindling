@@ -54,6 +54,11 @@ func (b *Backend) RequiredEnv(s *spec.Spec) []backend.EnvRequirement {
 	return reqs
 }
 
+func (b *Backend) ApplyNote(s *spec.Spec) string {
+	return fmt.Sprintf("Changes reach every MLflow worker within ~10s (MLFLOW_SECRETS_CACHE_TTL).\n"+
+		"OpenAI-compatible clients can use %s with model set to an endpoint name.", b.InferenceURL(s))
+}
+
 func (b *Backend) Plan(ctx context.Context, s *spec.Spec, opts backend.Options) (*backend.Plan, error) {
 	secrets, err := b.Client.ListSecrets(ctx)
 	if err != nil {

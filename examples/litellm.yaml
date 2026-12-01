@@ -1,0 +1,34 @@
+# The hybrid example on LiteLLM. Set up with `kindling init -router litellm`. Needs
+# OPENAI_API_KEY and ANTHROPIC_API_KEY in .env, and a vLLM server on the host at :8000.
+
+router:
+  type: litellm
+  url: http://localhost:${LITELLM_PORT:-4000}
+
+connections:
+  openai:
+    type: openai
+    api_key: ${OPENAI_API_KEY}
+  anthropic:
+    type: anthropic
+    api_key: ${ANTHROPIC_API_KEY}
+  vllm:
+    type: openai-compatible
+    base_url: http://host.docker.internal:8000/v1
+
+models:
+  gpt: { connection: openai, model: gpt-5 }
+  claude: { connection: anthropic, model: claude-sonnet-5-5 }
+  qwen: { connection: vllm, model: Qwen/Qwen3-32B }
+
+endpoints:
+  chat:
+    route:
+      - { model: claude, weight: 50 }
+      - { model: gpt, weight: 50 }
+    fallback: [qwen]
+
+  # Keep sensitive traffic on your own hardware, and out of the spend logs.
+  private:
+    route: [qwen]
+    usage_tracking: false

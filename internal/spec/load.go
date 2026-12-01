@@ -76,7 +76,7 @@ func decode(data []byte, env Env, connections bool) (*Spec, error) {
 	}
 
 	if s.Router.URL == "" {
-		s.Router.URL = DefaultRouterURL
+		s.Router.URL = DefaultRouterURLs[s.Router.Type]
 	}
 	s.Router.URL = strings.TrimRight(s.Router.URL, "/")
 	return &s, nil

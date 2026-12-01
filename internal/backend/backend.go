@@ -19,6 +19,9 @@ type Backend interface {
 	// InferenceURL is the router's OpenAI-compatible base URL (ending in
 	// /v1), where the edge forwards chat requests.
 	InferenceURL(s *spec.Spec) string
+	// ApplyNote tells the user, after apply, when changes take effect and how
+	// to call the router.
+	ApplyNote(s *spec.Spec) string
 	// TraceExporter returns where the edge sends its spans, or nil.
 	TraceExporter(s *spec.Spec) middleware.Exporter
 }
@@ -47,7 +50,7 @@ const (
 // Change is one planned operation against the router.
 type Change struct {
 	Action  Action
-	Kind    string // "connection", "model" or "endpoint"
+	Kind    string // "connection", "model" or "endpoint"; not every router has all three
 	Name    string
 	Details []string
 	// Run performs the change. Changes must run in plan order, because later

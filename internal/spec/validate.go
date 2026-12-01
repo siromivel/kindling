@@ -81,9 +81,12 @@ func (s *Spec) Validate() []Problem {
 	var ps problems
 	add := ps.add
 	if s.Router.Type == "" {
-		add(Error, "router.type", "required (e.g. mlflow)")
+		add(Error, "router.type", "required (mlflow or litellm)")
 	}
-	checkURL(add, "router.url", s.Router.URL)
+	// An unknown router type has no default URL, and is reported on its own.
+	if s.Router.URL != "" || DefaultRouterURLs[s.Router.Type] != "" {
+		checkURL(add, "router.url", s.Router.URL)
+	}
 
 	for _, name := range s.ConnectionNames() {
 		c := s.Connections[name]

@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/siromivel/kindling/routers"
 	"go.yaml.in/yaml/v3"
 )
 
 // Any local user can read a process's command line, so secrets must reach
 // containers through their environment.
 func TestComposeKeepsSecretsOffCommandLines(t *testing.T) {
-	for _, opts := range []ComposeOptions{{}, {Edge: true}, {Edge: true, PII: true}} {
+	for _, opts := range []routers.ComposeOptions{{}, {Edge: true}, {Edge: true, PII: true}} {
 		t.Run(fmt.Sprintf("%+v", opts), func(t *testing.T) {
 			var c struct {
 				Services map[string]struct {
@@ -19,7 +20,7 @@ func TestComposeKeepsSecretsOffCommandLines(t *testing.T) {
 					Environment map[string]string
 				}
 			}
-			if err := yaml.Unmarshal(Compose(opts), &c); err != nil {
+			if err := yaml.Unmarshal(Files.Compose(opts), &c); err != nil {
 				t.Fatal(err)
 			}
 			for name, svc := range c.Services {

@@ -43,7 +43,7 @@ func TestParse(t *testing.T) {
 	if got := s.Connections["local"].BaseURL; got != "http://host.docker.internal:8000/v1" {
 		t.Errorf("base_url = %q, want default port", got)
 	}
-	if s.Router.URL != DefaultRouterURL {
+	if s.Router.URL != "http://localhost:5050" {
 		t.Errorf("router.url = %q, want default", s.Router.URL)
 	}
 	if got := s.Endpoints["local"].Route; len(got) != 1 || got[0].Model != "qwen" {

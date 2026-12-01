@@ -314,6 +314,30 @@ func TestAPIBase(t *testing.T) {
 	}
 }
 
+func TestFingerprint(t *testing.T) {
+	fp, err := fingerprint("sk-master", "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fingerprintMatches(fp, "sk-master", "key") {
+		t.Error("a fingerprint should match its own key")
+	}
+	if fingerprintMatches(fp, "sk-master", "other") {
+		t.Error("matched another key")
+	}
+	if fingerprintMatches(fp, "sk-other", "key") {
+		t.Error("matched without the master key, so a database dump is enough to test guesses")
+	}
+	if again, _ := fingerprint("sk-master", "key"); again == fp {
+		t.Error("fingerprints aren't salted")
+	}
+	for _, bad := range []string{"", ":", "zz:00", fp[:33]} {
+		if fingerprintMatches(bad, "sk-master", "key") {
+			t.Errorf("matched malformed fingerprint %q", bad)
+		}
+	}
+}
+
 func TestMaskValue(t *testing.T) {
 	for in, want := range map[string]string{"abc": "*****", "abcd": "*****", "sk-stub-key-0001": "sk****01"} {
 		if got := maskValue(in); got != want {

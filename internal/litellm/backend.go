@@ -121,12 +121,16 @@ func (p *planner) planCredentials() {
 		have, exists := p.credentials[name]
 		if !exists {
 			p.add(backend.Change{Action: backend.Create, Kind: "connection", Name: name, Run: func(ctx context.Context) error {
+				fp, err := fingerprint(p.c.MasterKey, key)
+				if err != nil {
+					return err
+				}
 				values := map[string]any{"api_key": key}
 				if base != "" {
 					values["api_base"] = base
 				}
 				return p.c.CreateCredential(ctx, Credential{Name: name, Values: values, Info: map[string]any{
-					infoManagedBy: owner, infoProvider: prov, infoFingerprint: fingerprint(key),
+					infoManagedBy: owner, infoProvider: prov, infoFingerprint: fp,
 				}})
 			}})
 			continue
@@ -147,10 +151,15 @@ func (p *planner) planCredentials() {
 		// LiteLLM merges updates into what's stored.
 		update := Credential{Name: name, Values: map[string]any{}, Info: map[string]any{}}
 		var details []string
-		changed := str(have.Values, "api_key") != maskValue(key) || !fingerprintMatches(str(have.Info, infoFingerprint), key)
+		changed := str(have.Values, "api_key") != maskValue(key) || !fingerprintMatches(str(have.Info, infoFingerprint), p.c.MasterKey, key)
 		if changed || p.opts.RotateSecrets {
+			fp, err := fingerprint(p.c.MasterKey, key)
+			if err != nil {
+				p.errs = append(p.errs, fmt.Errorf("connection %q: %w", name, err))
+				continue
+			}
 			update.Values["api_key"] = key
-			update.Info[infoFingerprint] = fingerprint(key)
+			update.Info[infoFingerprint] = fp
 			if p.opts.RotateSecrets {
 				details = append(details, "credentials re-sent")
 			} else {

@@ -306,8 +306,10 @@ interface already supports response-phase and streaming stages.
 - **The edge** passes the client's `Authorization` header on, so it takes the same keys.
   Cache hits never reach LiteLLM: they don't count toward spend, and a revoked key still
   gets its own cached answers until `ttl`.
-- **Changed keys** are detected with a salted hash kindling stores in the credential's
-  info, because LiteLLM's masked values show only 4 characters. Only admins can read it.
+- **Changed keys** are detected with a hash kindling stores in the credential's info,
+  because LiteLLM's masked values show only 4 characters. The hash is slow (PBKDF2),
+  salted, and depends on `LITELLM_MASTER_KEY`, so a copy of the database isn't enough to
+  guess keys with. After you change the master key, the next `apply` re-sends every key.
 - **Local servers** need `host.docker.internal` and `0.0.0.0`, as described in
   [MLflow notes](#mlflow-notes).
 - **Stay patched.** LiteLLM publishes

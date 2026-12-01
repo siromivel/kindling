@@ -1,9 +1,11 @@
 package litellm
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/siromivel/kindling/internal/spec"
@@ -58,22 +60,37 @@ func maskValue(v string) string {
 	return v[:2] + "****" + v[len(v)-2:]
 }
 
-// fingerprint is a salted hash of an API key, stored next to the credential.
-// LiteLLM's masks show only 4 characters, and keys from one provider share the
-// first two, so masks alone would miss some changed keys.
-func fingerprint(key string) string {
+// fingerprintIterations is OWASP's recommendation for PBKDF2-HMAC-SHA256.
+const fingerprintIterations = 600_000
+
+// fingerprint is a slow, salted hash of an API key, stored next to the
+// credential. LiteLLM's masks show only 4 characters, and keys from one
+// provider share the first two, so masks alone would miss some changed keys.
+//
+// LiteLLM encrypts credentials but not their info, so the hash also depends on
+// the master key, which isn't in the database: a copy of the database isn't
+// enough to guess keys with. A new master key makes every key look changed, and
+// the next apply re-sends them.
+func fingerprint(masterKey, key string) (string, error) {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	return fingerprintWith(salt, key)
+	return fingerprintWith(salt, masterKey, key)
 }
 
-func fingerprintWith(salt []byte, key string) string {
-	sum := sha256.Sum256(append(salt[:len(salt):len(salt)], key...))
-	return hex.EncodeToString(salt) + ":" + hex.EncodeToString(sum[:])
+func fingerprintWith(salt []byte, masterKey, key string) (string, error) {
+	sum, err := pbkdf2.Key(sha256.New, key, slices.Concat(salt, []byte(masterKey)), fingerprintIterations, sha256.Size)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(salt) + ":" + hex.EncodeToString(sum), nil
 }
 
-func fingerprintMatches(fp, key string) bool {
+func fingerprintMatches(fp, masterKey, key string) bool {
 	saltHex, _, _ := strings.Cut(fp, ":")
 	salt, err := hex.DecodeString(saltHex)
-	return err == nil && fp == fingerprintWith(salt, key)
+	if err != nil || len(salt) == 0 {
+		return false
+	}
+	want, err := fingerprintWith(salt, masterKey, key)
+	return err == nil && fp == want
 }

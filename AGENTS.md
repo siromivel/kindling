@@ -36,7 +36,7 @@ The data flows: `kindling.yaml` + `.env` → `spec.Spec` → `backend.Backend.Pl
 - **`internal/litellm`** maps connection → *credential* and endpoint → a *group of deployments* sharing the endpoint's name, one per route/fallback model. There's no object for a model. Things to know:
   - Routes have `order: 1` and a `weight`; fallbacks have `order: 2, 3, ...`. Don't use LiteLLM's `fallbacks` router setting or separate fallback groups: LiteLLM skips a fallback group that the client's key isn't granted, and `no-log` (how `usage_tracking: false` works) is per deployment.
   - **Ownership** is `managed_by: kindling` in `credential_info`/`model_info`, plus `kindling_model` on deployments. (`created_by` is LiteLLM's own.) Deployments kindling doesn't own can have params of any shape, so `ListDeployments` doesn't decode them.
-  - **Credential drift** compares LiteLLM's mask *and* a salted hash kindling keeps in `credential_info`.
+  - **Credential drift** compares LiteLLM's mask *and* a PBKDF2 hash kindling keeps in `credential_info`. LiteLLM stores that field unencrypted, so the hash must keep depending on the master key, which is not in the database.
   - Updates merge, and null means "unchanged", so always send every param kindling sets. `api_base: ""` clears it.
   - LiteLLM deletes credentials that are in use, so prune checks for users kindling doesn't own.
   - `/model/info` is an error on a router with no models; use `/v2/model/info`.

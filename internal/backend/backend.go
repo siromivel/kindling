@@ -19,6 +19,9 @@ type Backend interface {
 	// InferenceURL is the router's OpenAI-compatible base URL (ending in
 	// /v1), where the edge forwards chat requests.
 	InferenceURL(s *spec.Spec) string
+	// ApplyNote tells the user, after apply, when changes take effect and how
+	// to call the router.
+	ApplyNote(s *spec.Spec) string
 	// TraceExporter returns where the edge sends its spans, or nil.
 	TraceExporter(s *spec.Spec) middleware.Exporter
 }
@@ -47,7 +50,7 @@ const (
 // Change is one planned operation against the router.
 type Change struct {
 	Action  Action
-	Kind    string // "connection", "model" or "endpoint"
+	Kind    string // "connection", "model" or "endpoint"; not every router has all three
 	Name    string
 	Details []string
 	// Run performs the change. Changes must run in plan order, because later
@@ -70,6 +73,36 @@ type Plan struct {
 	// Unmanaged lists kindling-created objects missing from the spec that will
 	// only be deleted with Options.Prune.
 	Unmanaged []string
+}
+
+// Add appends a change.
+func (p *Plan) Add(c Change) { p.Changes = append(p.Changes, c) }
+
+// Prune deletes a kindling-created object that's no longer in the spec, or
+// only lists it when opts doesn't ask for pruning.
+func (p *Plan) Prune(opts Options, kind, name string, del func(context.Context) error) {
+	if !opts.Prune {
+		p.Unmanaged = append(p.Unmanaged, kind+" "+name)
+		return
+	}
+	p.Add(Change{Action: Delete, Kind: kind, Name: name, Run: del})
+}
+
+// DescribeRouting formats an endpoint's routes and fallbacks for plan output.
+func DescribeRouting(route, fallback []string) string {
+	s := "[" + strings.Join(route, ", ") + "]"
+	if len(fallback) > 0 {
+		s += " fallback [" + strings.Join(fallback, ", ") + "]"
+	}
+	return s
+}
+
+// OrNone formats a value that may be unset for plan output.
+func OrNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
 }
 
 // Apply runs the plan's changes in order, stopping at the first failure.

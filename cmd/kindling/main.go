@@ -9,15 +9,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/siromivel/kindling/internal/backend"
+	"github.com/siromivel/kindling/internal/litellm"
 	"github.com/siromivel/kindling/internal/mlflow"
 	"github.com/siromivel/kindling/internal/spec"
+	"github.com/siromivel/kindling/routers"
+	litellmrouter "github.com/siromivel/kindling/routers/litellm"
 	mlflowrouter "github.com/siromivel/kindling/routers/mlflow"
 )
 
@@ -125,17 +130,39 @@ func (f *specFlags) load() (*spec.Spec, spec.Env, backend.Backend, error) {
 	if spec.HasErrors(problems) {
 		return nil, env, nil, errReported
 	}
-	b, err := newBackend(s)
+	b, err := newBackend(s, env)
 	return s, env, b, err
 }
 
-func newBackend(s *spec.Spec) (backend.Backend, error) {
-	switch s.Router.Type {
-	case "mlflow":
-		return mlflow.New(s), nil
-	default:
-		return nil, fmt.Errorf("router.type %q is not supported (supported: mlflow)", s.Router.Type)
+// router is a supported router.type.
+type router struct {
+	files      *routers.Files
+	newBackend func(*spec.Spec, spec.Env) backend.Backend
+}
+
+var supportedRouters = map[string]router{
+	"litellm": {litellmrouter.Files, func(s *spec.Spec, env spec.Env) backend.Backend { return litellm.New(s, env) }},
+	"mlflow":  {mlflowrouter.Files, func(s *spec.Spec, _ spec.Env) backend.Backend { return mlflow.New(s) }},
+}
+
+func routerFor(typ string) (router, error) {
+	r, ok := supportedRouters[typ]
+	if !ok {
+		return r, fmt.Errorf("router.type %q is not supported (supported: %s)", typ, routerTypes())
 	}
+	return r, nil
+}
+
+func routerTypes() string {
+	return strings.Join(slices.Sorted(maps.Keys(supportedRouters)), ", ")
+}
+
+func newBackend(s *spec.Spec, env spec.Env) (backend.Backend, error) {
+	r, err := routerFor(s.Router.Type)
+	if err != nil {
+		return nil, err
+	}
+	return r.newBackend(s, env), nil
 }
 
 // unmetEnv returns the router container settings that the current env lacks.
@@ -253,8 +280,7 @@ func runPlan(ctx context.Context, args []string, apply bool) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\nDone. Changes reach every MLflow worker within ~10s (MLFLOW_SECRETS_CACHE_TTL).\n"+
-		"OpenAI-compatible clients can use %s/gateway/mlflow/v1 with model set to an endpoint name.\n", s.Router.URL)
+	fmt.Printf("\nDone. %s\n", b.ApplyNote(s))
 	return nil
 }
 
@@ -274,6 +300,7 @@ func printPlan(w io.Writer, s *spec.Spec, plan *backend.Plan, opts backend.Optio
 func runInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "directory to write into")
+	routerType := fs.String("router", "", "router to set up: "+routerTypes()+" (default: the existing kindling.yaml's router.type, or mlflow)")
 	force := fs.Bool("force", false, "overwrite docker-compose.yaml and kindling.yaml (never .env)")
 	composeOnly := fs.Bool("compose", false, "only rewrite docker-compose.yaml, to match kindling.yaml's middleware section")
 	parseFlags(fs, args)
@@ -281,7 +308,35 @@ func runInit(args []string) error {
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
 	}
-	env, err := initialEnv()
+	specPath, envPath := filepath.Join(*dir, "kindling.yaml"), filepath.Join(*dir, ".env")
+	// Everything written has to be for one router, so a kindling.yaml that
+	// will be kept decides which.
+	typ, replace := *routerType, *force && !*composeOnly
+	existing, err := readSpec(specPath, envPath)
+	switch {
+	case err != nil:
+		if !replace && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	case existing.Router.Type == "":
+		// The kindling.yaml doesn't pick a router yet, so -router (or the
+		// default) does.
+	case typ == "":
+		typ = existing.Router.Type
+	case typ != existing.Router.Type && !replace:
+		return fmt.Errorf("%s already has router.type %s; use another -dir to set up %s", specPath, existing.Router.Type, typ)
+	}
+	if typ == "" {
+		typ = "mlflow"
+	}
+	rt, err := routerFor(typ)
+	if err != nil {
+		return err
+	}
+	if err := checkKeptEnv(envPath, typ, rt); err != nil {
+		return err
+	}
+	env, err := initialEnv(rt)
 	if err != nil {
 		return err
 	}
@@ -298,9 +353,8 @@ func runInit(args []string) error {
 		return nil
 	}
 
-	specPath, envPath := filepath.Join(*dir, "kindling.yaml"), filepath.Join(*dir, ".env")
 	if !*composeOnly {
-		if err := write("kindling.yaml", mlflowrouter.Starter, 0o644, *force); err != nil {
+		if err := write("kindling.yaml", rt.files.Starter, 0o644, *force); err != nil {
 			return err
 		}
 		if err := write(".env", []byte(env), 0o600, false); err != nil {
@@ -308,11 +362,12 @@ func runInit(args []string) error {
 		}
 	}
 	// The compose file follows whatever kindling.yaml is there now.
-	opts, err := composeOptions(specPath, envPath)
+	s, err := readSpec(specPath, envPath)
 	if err != nil {
 		return err
 	}
-	if err := write("docker-compose.yaml", mlflowrouter.Compose(opts), 0o644, *force || *composeOnly); err != nil {
+	opts := routers.ComposeOptions{Edge: s.Middleware != nil, PII: s.Middleware.HasStage(spec.StagePII)}
+	if err := write("docker-compose.yaml", rt.files.Compose(opts), 0o644, *force || *composeOnly); err != nil {
 		return err
 	}
 	if *composeOnly {
@@ -328,33 +383,66 @@ Next:
 	return nil
 }
 
-// composeOptions picks docker-compose.yaml's optional services for the
-// kindling.yaml at path.
-func composeOptions(path, envPath string) (mlflowrouter.ComposeOptions, error) {
+// readSpec reads the kindling.yaml at path without its credentials.
+func readSpec(path, envPath string) (*spec.Spec, error) {
 	env, err := spec.ReadDotenv(envPath)
 	if err != nil {
-		return mlflowrouter.ComposeOptions{}, err
+		return nil, err
 	}
 	s, err := spec.LoadForEdge(path, env)
 	if err != nil {
-		return mlflowrouter.ComposeOptions{}, fmt.Errorf("reading %s: %w", path, err)
+		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	return mlflowrouter.ComposeOptions{Edge: s.Middleware != nil, PII: s.Middleware.HasStage(spec.StagePII)}, nil
+	return s, nil
 }
 
-// initialEnv fills env.example with fresh secrets and the gateway settings the
-// starter kindling.yaml needs.
-func initialEnv() (string, error) {
-	env := string(mlflowrouter.EnvExample)
-	for _, key := range []string{"POSTGRES_PASSWORD", "MLFLOW_CRYPTO_KEK_PASSPHRASE"} {
-		env = spec.SetDotenvValue(env, key, randomHex(32))
+// checkKeptEnv refuses to set up a router next to an .env made for another
+// one. init never changes an existing .env, and each router's .env has its
+// own secrets, image pins and database name, so the stack wouldn't start.
+//
+// This is a deliberate choice, not a gap: the alternative is for init to add
+// the new router's settings to the kept .env. That means deciding what to do
+// with the old router's settings, with values both routers use but set
+// differently (POSTGRES_DB, POSTGRES_USER), and with the old Postgres volume,
+// which holds the other router's database and password. Revisit it if
+// switching a directory between routers turns out to be a real need.
+func checkKeptEnv(envPath, typ string, rt router) error {
+	if _, err := os.Stat(envPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	// Only the file counts: a value exported in one shell is gone when the
+	// stack restarts from another.
+	kept, err := spec.ReadDotenv(envPath)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, s := range rt.files.Secrets {
+		if kept[s.Key] == "" {
+			missing = append(missing, s.Key)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s has no %s, which %s needs, so it was likely made for another router; "+
+		"kindling init never changes .env, so use another -dir, or move .env aside and copy your API keys into the new one",
+		envPath, strings.Join(missing, ", "), typ)
+}
+
+// initialEnv fills the router's env.example with fresh secrets and the
+// settings its starter kindling.yaml needs.
+func initialEnv(rt router) (string, error) {
+	env := string(rt.files.EnvExample)
+	for _, s := range rt.files.Secrets {
+		env = spec.SetDotenvValue(env, s.Key, s.Prefix+randomHex(32))
 	}
 
-	starter, err := spec.Parse(mlflowrouter.Starter, spec.Env{})
+	starter, err := spec.Parse(rt.files.Starter, spec.Env{})
 	if err != nil {
 		return "", fmt.Errorf("starter kindling.yaml: %w", err)
 	}
-	for _, req := range mlflow.New(starter).RequiredEnv(starter) {
+	for _, req := range rt.newBackend(starter, spec.Env{}).RequiredEnv(starter) {
 		env = spec.SetDotenvValue(env, req.Key, req.Value)
 	}
 	return env, nil

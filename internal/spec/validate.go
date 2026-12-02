@@ -80,10 +80,18 @@ func checkName(add addFunc, path, name string) {
 func (s *Spec) Validate() []Problem {
 	var ps problems
 	add := ps.add
-	if s.Router.Type == "" {
-		add(Error, "router.type", "required (e.g. mlflow)")
+	known := strings.Join(slices.Sorted(maps.Keys(DefaultRouterURLs)), ", ")
+	_, ok := DefaultRouterURLs[s.Router.Type]
+	switch {
+	case s.Router.Type == "":
+		add(Error, "router.type", "required (%s)", known)
+	case !ok:
+		add(Error, "router.type", "unknown type %q (known: %s)", s.Router.Type, known)
 	}
-	checkURL(add, "router.url", s.Router.URL)
+	// Without a known type, there's no default for an empty URL.
+	if ok || s.Router.URL != "" {
+		checkURL(add, "router.url", s.Router.URL)
+	}
 
 	for _, name := range s.ConnectionNames() {
 		c := s.Connections[name]

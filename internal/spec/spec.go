@@ -10,9 +10,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// DefaultRouterURL is where kindling expects the router when kindling.yaml
-// doesn't say otherwise; it matches the port bound by the bundled compose file.
-const DefaultRouterURL = "http://localhost:5050"
+// DefaultRouterURLs is where kindling expects each type of router when
+// kindling.yaml doesn't say otherwise; they match the ports bound by the bundled
+// compose files.
+var DefaultRouterURLs = map[string]string{
+	"litellm": "http://localhost:4000",
+	"mlflow":  "http://localhost:5050",
+}
 
 type Spec struct {
 	Router      Router                `yaml:"router"`
@@ -24,7 +28,7 @@ type Spec struct {
 }
 
 type Router struct {
-	// Type selects the backend, e.g. "mlflow".
+	// Type selects the backend, e.g. "mlflow" or "litellm".
 	Type string `yaml:"type"`
 	// URL is where kindling reaches the router's management API.
 	URL string `yaml:"url"`

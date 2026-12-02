@@ -23,7 +23,7 @@ jobs:
       - run: go vet -tags integration ./...
       - run: go test ./...
 
-  # Runs the real MLflow + Postgres stack from `kindling init` in Docker.
+  # Runs the real MLflow and LiteLLM stacks from `kindling init` in Docker.
   integration:
     needs: test
     runs-on: ubuntu-latest

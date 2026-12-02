@@ -43,7 +43,7 @@ func TestParse(t *testing.T) {
 	if got := s.Connections["local"].BaseURL; got != "http://host.docker.internal:8000/v1" {
 		t.Errorf("base_url = %q, want default port", got)
 	}
-	if s.Router.URL != DefaultRouterURL {
+	if s.Router.URL != "http://localhost:5050" {
 		t.Errorf("router.url = %q, want default", s.Router.URL)
 	}
 	if got := s.Endpoints["local"].Route; len(got) != 1 || got[0].Model != "qwen" {
@@ -118,6 +118,7 @@ func TestValidate(t *testing.T) {
 		{"unknown type", func(s *Spec) { s.Connections["openai"] = Connection{Type: "opneai"} }, `unknown type "opneai"`},
 		{"missing key", func(s *Spec) { s.Connections["openai"] = Connection{Type: "openai"} }, "connections.openai.api_key: required"},
 		{"compatible needs url", func(s *Spec) { s.Connections["local"] = Connection{Type: OpenAICompatible} }, "connections.local.base_url: required"},
+		{"unknown router type", func(s *Spec) { s.Router.Type = "mlfow" }, `router.type: unknown type "mlfow" (known: litellm, mlflow)`},
 		{"bad router url", func(s *Spec) { s.Router.URL = "localhost:5050" }, "router.url: must be an http(s) URL"},
 		{"bad url", func(s *Spec) { s.Connections["local"] = Connection{Type: OpenAICompatible, BaseURL: "host:8000"} }, "must be an http(s) URL"},
 		{"base_url forbidden", func(s *Spec) {

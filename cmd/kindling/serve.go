@@ -29,11 +29,7 @@ func runServe(ctx context.Context, args []string) error {
 	fs.StringVar(&opts.presidioURL, "presidio-url", "", "Presidio analyzer URL (required with a pii stage)")
 	parseFlags(fs, args)
 
-	env, err := spec.ReadDotenv(f.envPath())
-	if err != nil {
-		return err
-	}
-	s, err := spec.LoadForEdge(f.file, env)
+	s, err := readSpec(f.file, f.envPath())
 	if err != nil {
 		return err
 	}
@@ -96,7 +92,10 @@ type edge struct {
 // newEdge builds the proxy and a chain per endpoint from the spec's
 // middleware section.
 func newEdge(s *spec.Spec, opts edgeOptions) (*edge, error) {
-	b, err := newBackend(s)
+	// The edge needs only the router's URLs. A nil env gives the backend no
+	// settings, not even from the process environment, so the edge never
+	// holds a router admin key.
+	b, err := newBackend(s, nil)
 	if err != nil {
 		return nil, err
 	}

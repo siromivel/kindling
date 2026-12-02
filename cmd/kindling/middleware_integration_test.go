@@ -37,10 +37,7 @@ func TestIntegrationMiddleware(t *testing.T) {
 	specPath := filepath.Join(dir, "kindling.yaml")
 	writeSpec := func(yaml string) {
 		t.Helper()
-		yaml = strings.ReplaceAll(yaml, "STUB_PORT", fmt.Sprint(stub.port))
-		if err := os.WriteFile(specPath, []byte(yaml), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeSpecFile(t, specPath, yaml, stub.port, 0)
 	}
 	writeSpec(middlewareSpec)
 	if err := runInit([]string{"-dir", dir}); err != nil {
@@ -187,7 +184,7 @@ func TestIntegrationMiddleware(t *testing.T) {
 		}
 		defer stack.up()
 		stub.reset()
-		resp := postChat(t, edgeURL, "assist", "My SSN is 536-22-8726.", false)
+		resp := postChat(t, edgeURL, "", "assist", "My SSN is 536-22-8726.", false)
 		defer resp.Body.Close()
 		var out struct {
 			Error struct{ Message, Type string }
@@ -387,14 +384,24 @@ type chatResult struct {
 	events                  int
 }
 
-func postChat(t *testing.T, baseURL, model, content string, stream bool) *http.Response {
+// postChat sends one chat request to an OpenAI-compatible server, with an
+// optional key.
+func postChat(t *testing.T, baseURL, key, model, content string, stream bool) *http.Response {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{
 		"model":    model,
 		"stream":   stream,
 		"messages": []map[string]string{{"role": "user", "content": content}},
 	})
-	resp, err := http.Post(baseURL+"/v1/chat/completions", "application/json", strings.NewReader(string(body)))
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/chat/completions", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +411,7 @@ func postChat(t *testing.T, baseURL, model, content string, stream bool) *http.R
 // edgeChat sends one request through an edge and returns the answer.
 func edgeChat(t *testing.T, baseURL, model, content string, stream bool) chatResult {
 	t.Helper()
-	resp := postChat(t, baseURL, model, content, stream)
+	resp := postChat(t, baseURL, "", model, content, stream)
 	defer resp.Body.Close()
 	r := chatResult{cache: resp.Header.Get(cache.Header), traceID: resp.Header.Get("X-Kindling-Trace-Id")}
 	if resp.StatusCode != http.StatusOK {

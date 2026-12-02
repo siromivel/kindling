@@ -1,7 +1,7 @@
 //go:build integration
 
-// Integration tests run the real stack from `kindling init` (MLflow + Postgres
-// in Docker) and drive it through the CLI, with a stub OpenAI-compatible server
+// Integration tests run the real stacks from `kindling init` (MLflow or LiteLLM,
+// with Postgres, in Docker) and drive it through the CLI, with a stub OpenAI-compatible server
 // standing in for model providers. They need Docker with compose v2:
 //
 //	go test -tags integration -timeout 20m ./cmd/kindling
@@ -10,7 +10,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -58,10 +57,7 @@ func TestIntegrationMLflow(t *testing.T) {
 	baseURL := fmt.Sprintf("http://localhost:%d", port)
 	writeSpec := func(yaml string) {
 		t.Helper()
-		yaml = strings.NewReplacer("STUB_PORT", fmt.Sprint(stub.port), "DEAD_PORT", fmt.Sprint(deadPort)).Replace(yaml)
-		if err := os.WriteFile(specPath, []byte(yaml), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeSpecFile(t, specPath, yaml, stub.port, deadPort)
 	}
 	apply := func(args ...string) error {
 		return runPlan(ctx, append([]string{"-f", specPath}, args...), true)
@@ -277,18 +273,26 @@ func assertNoChanges(t *testing.T, path string) {
 	assertChanges(t, path, backend.Options{}, nil)
 }
 
+// writeSpecFile writes a kindling.yaml, filling in the stub's ports.
+func writeSpecFile(t *testing.T, path, yaml string, stubPort, deadPort int) {
+	t.Helper()
+	yaml = strings.NewReplacer("STUB_PORT", fmt.Sprint(stubPort), "DEAD_PORT", fmt.Sprint(deadPort)).Replace(yaml)
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // chat sends one request through the gateway and returns the upstream model
 // that answered it.
 func chat(t *testing.T, baseURL, endpoint string) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{
-		"model":    endpoint,
-		"messages": []map[string]string{{"role": "user", "content": "hi"}},
-	})
-	resp, err := http.Post(baseURL+"/gateway/mlflow/v1/chat/completions", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	return chatAt(t, baseURL+"/gateway/mlflow", "", endpoint)
+}
+
+// chatAt is chat for any OpenAI-compatible server, with an optional key.
+func chatAt(t *testing.T, baseURL, key, endpoint string) string {
+	t.Helper()
+	resp := postChat(t, baseURL, key, endpoint, "hi", false)
 	defer resp.Body.Close()
 	var out struct {
 		Choices []struct {
@@ -358,7 +362,8 @@ func startStub(t *testing.T) *stubServer {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"id": "stub", "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
+			// Unique, because LiteLLM keys its spend logs by response ID.
+			"id": "stub-" + randomSuffix(), "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
 			"choices": []map[string]any{{
 				"index": 0, "finish_reason": "stop",
 				"message": map[string]string{"role": "assistant", "content": "from " + req.Model},
@@ -505,8 +510,8 @@ print(json.dumps([len(t.data.spans) for t in traces]))
 
 func (c *composeStack) down() {
 	if c.t.Failed() {
-		logs, _ := c.compose("logs", "--tail=50", "mlflow")
-		c.t.Logf("mlflow logs:\n%s", logs)
+		logs, _ := c.compose("logs", "--tail=50")
+		c.t.Logf("logs:\n%s", logs)
 	}
 	if os.Getenv("KINDLING_IT_KEEP") != "" {
 		c.t.Logf("leaving compose project %s running in %s", c.project, c.dir)

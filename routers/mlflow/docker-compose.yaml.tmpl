@@ -1,27 +1,9 @@
 # MLflow tracking server with its built-in AI Gateway, backed by Postgres.
 # Settings live in .env (see env.example); `kindling init` generates one.
-{{- if .Edge}}
-# The edge (kindling's middleware proxy) is included because kindling.yaml has
-# a middleware section{{if .PII}}, and Presidio because it has a pii stage{{end}}.
-# Rerun `kindling init -compose` after adding or removing either.
-{{- end}}
+{{- template "edge-header" .}}
 
 services:
-  postgres:
-    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE in .env}
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-mlflow}
-      POSTGRES_USER: ${POSTGRES_USER:-mlflow}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    volumes:
-      # Postgres 18+ keeps versioned data directories under /var/lib/postgresql.
-      - pgdata:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
+{{- template "postgres" .}}
 
   mlflow:
     # The -full image includes the Postgres driver and gateway dependencies.
@@ -89,60 +71,7 @@ services:
       retries: 30
       start_period: 10s
     restart: unless-stopped
-{{- if .Edge}}
-
-  # The edge: `kindling serve`, which runs every chat request through the
-  # stages in kindling.yaml's middleware section. Point clients here instead
-  # of at the gateway. It reads kindling.yaml (restart it after editing the
-  # middleware section: docker compose restart edge) but not .env, so it never
-  # holds credentials.
-  edge:
-    image: ${KINDLING_IMAGE:?set KINDLING_IMAGE in .env}
-    command:
-      - serve
-      - -f=/etc/kindling/kindling.yaml
-      - -listen=0.0.0.0:5060
-      - -router-url=http://mlflow:${MLFLOW_PORT:-5050}
-{{- if .PII}}
-      - -presidio-url=http://presidio-analyzer:3000
-{{- end}}
-    ports:
-      # Loopback only by default, like the gateway: the edge has no auth.
-      - "${KINDLING_PROXY_BIND:-127.0.0.1}:${KINDLING_PROXY_PORT:-5060}:5060"
-    volumes:
-      - ./kindling.yaml:/etc/kindling/kindling.yaml:ro
-    depends_on:
-      mlflow:
-        condition: service_healthy
-{{- if .PII}}
-      presidio-analyzer:
-        condition: service_healthy
-{{- end}}
-    healthcheck:
-      test: ["CMD", "/kindling", "healthcheck", "http://localhost:5060/healthz"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-{{- end}}
-{{- if .PII}}
-
-  # Finds PII for the edge's pii stage. It has no published port: only the
-  # edge talks to it.
-  presidio-analyzer:
-    image: ${PRESIDIO_ANALYZER_IMAGE:?set PRESIDIO_ANALYZER_IMAGE in .env}
-    environment:
-      # gunicorn 25 forks its worker while the control-socket thread is
-      # running, and the worker often deadlocks before it serves anything.
-      GUNICORN_CMD_ARGS: --no-control-socket
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/health')"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 20s
-    restart: unless-stopped
-{{- end}}
+{{- template "edge" .}}
 
 configs:
   mlflow-assistant:

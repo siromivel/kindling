@@ -1,0 +1,62 @@
+# LiteLLM proxy, backed by Postgres.
+# Settings live in .env (see env.example); `kindling init` generates one.
+{{- template "edge-header" .}}
+
+services:
+{{- template "postgres" .}}
+
+  litellm:
+    image: ${LITELLM_IMAGE:?set LITELLM_IMAGE in .env}
+    ports:
+      # Loopback only by default. Every request needs a key, but this port
+      # also serves the admin UI and the management API.
+      - "${LITELLM_BIND:-127.0.0.1}:${LITELLM_PORT:-4000}:4000"
+    environment:
+      # Secrets go here rather than in flags: any user on the host can read a
+      # process's command line. Provider API keys aren't here at all; `kindling
+      # apply` stores them encrypted in Postgres.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-litellm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-litellm}
+      # The admin key, which kindling uses to manage the router.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      # Encrypts stored provider credentials. Changing it makes them unreadable.
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?set LITELLM_SALT_KEY in .env}
+      # kindling keeps connections and endpoints in the database.
+      STORE_MODEL_IN_DB: "True"
+      # Use the price list in the pinned image, not the latest from GitHub.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      # Don't read .env files inside the container.
+      LITELLM_MODE: PRODUCTION
+    command:
+      - --config=/etc/litellm/config.yaml
+      - --host=0.0.0.0
+      - --port=4000
+    configs:
+      - source: litellm
+        target: /etc/litellm/config.yaml
+    extra_hosts:
+      # Lets LiteLLM reach model servers on the Docker host (built in on
+      # Docker Desktop, needed on Linux).
+      - host.docker.internal:host-gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/readiness')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      # The first start runs database migrations.
+      start_period: 60s
+    restart: unless-stopped
+{{- template "edge" .}}
+
+configs:
+  litellm:
+    content: |
+      router_settings:
+        # A failed model goes straight to the endpoint's fallback. LiteLLM's
+        # default is to retry the failed model first, with a delay.
+        num_retries: 0
+
+volumes:
+  pgdata:

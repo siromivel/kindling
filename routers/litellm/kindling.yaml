@@ -1,0 +1,68 @@
+# kindling.yaml: what your router should serve. Apply it with `kindling apply`.
+# ${NAME} values come from the environment or .env next to this file.
+
+router:
+  type: litellm
+  url: http://localhost:${LITELLM_PORT:-4000}
+
+# Credentials for each upstream API.
+connections:
+  # Ollama on this machine (`ollama serve`); reached from Docker via
+  # host.docker.internal. On Linux that's the Docker bridge, not loopback, so
+  # local servers must listen on 0.0.0.0 (OLLAMA_HOST=0.0.0.0 ollama serve,
+  # vllm serve --host 0.0.0.0).
+  ollama:
+    type: ollama
+
+  # Any OpenAI-compatible server: vLLM, llama.cpp, LM Studio, SGLang, ...
+  # base_url needs the API path (usually /v1), and host.docker.internal
+  # rather than 127.0.0.1, which is the router's own container.
+  # vllm:
+  #   type: openai-compatible
+  #   base_url: http://host.docker.internal:8000/v1
+  #   api_key: ${VLLM_API_KEY:-}
+
+  # openai:
+  #   type: openai
+  #   api_key: ${OPENAI_API_KEY}
+  # anthropic:
+  #   type: anthropic
+  #   api_key: ${ANTHROPIC_API_KEY}
+
+# Models available through those connections.
+models:
+  qwen:
+    connection: ollama
+    model: qwen3:8b # `ollama pull qwen3:8b`
+  # gpt:
+  #   connection: openai
+  #   model: gpt-5
+  # claude:
+  #   connection: anthropic
+  #   model: claude-sonnet-5-5
+
+# What clients call: http://localhost:4000/v1 with model=<endpoint> and a LiteLLM key.
+endpoints:
+  chat:
+    route: [qwen]
+  # Split traffic by weight, falling back in order when a model fails:
+  # smart:
+  #   route:
+  #     - { model: claude, weight: 80 }
+  #     - { model: gpt, weight: 20 }
+  #   fallback: [qwen]
+
+# Middleware: run requests through PII redaction and a cache on their way to
+# the router (see the README). After uncommenting, run `kindling init -compose`
+# to add the edge to docker-compose.yaml, then call http://localhost:5060/v1.
+# middleware:
+#   stages:
+#     - { type: pii, on_error: fail_closed, policy: standard }
+#     - { type: cache, on_error: fail_open, ttl: 1h, max_entries: 10000 }
+#   pii_policies:
+#     standard:
+#       roles: [user, system]
+#       entities:
+#         EMAIL_ADDRESS: { operator: replace }
+#         PHONE_NUMBER:  { operator: mask, score_threshold: 0.4 }
+#         US_SSN:        { operator: replace, score_threshold: 0.3 }

@@ -10,7 +10,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -58,10 +57,7 @@ func TestIntegrationMLflow(t *testing.T) {
 	baseURL := fmt.Sprintf("http://localhost:%d", port)
 	writeSpec := func(yaml string) {
 		t.Helper()
-		yaml = strings.NewReplacer("STUB_PORT", fmt.Sprint(stub.port), "DEAD_PORT", fmt.Sprint(deadPort)).Replace(yaml)
-		if err := os.WriteFile(specPath, []byte(yaml), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeSpecFile(t, specPath, yaml, stub.port, deadPort)
 	}
 	apply := func(args ...string) error {
 		return runPlan(ctx, append([]string{"-f", specPath}, args...), true)
@@ -277,32 +273,26 @@ func assertNoChanges(t *testing.T, path string) {
 	assertChanges(t, path, backend.Options{}, nil)
 }
 
+// writeSpecFile writes a kindling.yaml, filling in the stub's ports.
+func writeSpecFile(t *testing.T, path, yaml string, stubPort, deadPort int) {
+	t.Helper()
+	yaml = strings.NewReplacer("STUB_PORT", fmt.Sprint(stubPort), "DEAD_PORT", fmt.Sprint(deadPort)).Replace(yaml)
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // chat sends one request through the gateway and returns the upstream model
 // that answered it.
 func chat(t *testing.T, baseURL, endpoint string) string {
 	t.Helper()
-	return chatAt(t, baseURL+"/gateway/mlflow/v1", "", endpoint)
+	return chatAt(t, baseURL+"/gateway/mlflow", "", endpoint)
 }
 
-// chatAt is chat for any OpenAI-compatible base URL, with an optional key.
+// chatAt is chat for any OpenAI-compatible server, with an optional key.
 func chatAt(t *testing.T, baseURL, key, endpoint string) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{
-		"model":    endpoint,
-		"messages": []map[string]string{{"role": "user", "content": "hi"}},
-	})
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp := postChat(t, baseURL, key, endpoint, "hi", false)
 	defer resp.Body.Close()
 	var out struct {
 		Choices []struct {

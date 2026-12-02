@@ -29,11 +29,7 @@ func runServe(ctx context.Context, args []string) error {
 	fs.StringVar(&opts.presidioURL, "presidio-url", "", "Presidio analyzer URL (required with a pii stage)")
 	parseFlags(fs, args)
 
-	env, err := spec.ReadDotenv(f.envPath())
-	if err != nil {
-		return err
-	}
-	s, err := spec.LoadForEdge(f.file, env)
+	s, err := readSpec(f.file, f.envPath())
 	if err != nil {
 		return err
 	}

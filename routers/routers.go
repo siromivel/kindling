@@ -11,6 +11,9 @@ import (
 //go:embed edge.yaml.tmpl
 var edgeTemplate string
 
+//go:embed postgres.yaml.tmpl
+var postgresTemplate string
+
 // Files holds what `kindling init` writes for one router.
 type Files struct {
 	// Starter is the first kindling.yaml, and EnvExample the .env template.
@@ -35,11 +38,12 @@ type ComposeOptions struct {
 	PII bool
 }
 
-// New returns f with its compose template, which can use the shared "edge"
-// and "edge-header" templates. It panics on a malformed template.
+// New returns f with its compose template, which can use the shared
+// "postgres", "edge" and "edge-header" templates. It panics on a malformed template.
 func New(f Files, composeTemplate string) *Files {
 	f.compose = template.Must(template.New("docker-compose.yaml").Parse(composeTemplate))
 	template.Must(f.compose.New("edge.yaml").Parse(edgeTemplate))
+	template.Must(f.compose.New("postgres.yaml").Parse(postgresTemplate))
 	return &f
 }
 

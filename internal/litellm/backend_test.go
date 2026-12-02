@@ -75,6 +75,7 @@ func wantPlanError(t *testing.T, b *Backend, y string, opts backend.Options, wan
 }
 
 func TestApplyFromScratchThenNoop(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	fake.pageSize = 2 // the 4 deployments span pages
 
@@ -114,6 +115,7 @@ func TestApplyFromScratchThenNoop(t *testing.T) {
 }
 
 func TestApplyUpdates(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 
@@ -138,6 +140,7 @@ func TestApplyUpdates(t *testing.T) {
 // The fallback becomes the route: LiteLLM must never be left without a
 // deployment for the endpoint along the way.
 func TestRouteChangesRemoveLast(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	fake.calls = nil
@@ -160,6 +163,7 @@ func TestRouteChangesRemoveLast(t *testing.T) {
 }
 
 func TestConnectionSwap(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	swapped := strings.Replace(testSpec, "qwen: {connection: vllm", "qwen: {connection: ollama", 1)
@@ -170,6 +174,7 @@ func TestConnectionSwap(t *testing.T) {
 
 // An apply that failed halfway leaves some deployments; the next one finishes.
 func TestResumesPartialEndpoint(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	fake.deployments = fake.deployments[:1] // only chat's gpt
@@ -180,6 +185,7 @@ func TestResumesPartialEndpoint(t *testing.T) {
 }
 
 func TestKeyDriftBehindTheSameMask(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	sameMask := strings.Replace(testSpec, "sk-proj-abcdefgh1234", "sk-proj-ZZZZZZZZ1234", 1)
@@ -187,6 +193,7 @@ func TestKeyDriftBehindTheSameMask(t *testing.T) {
 }
 
 func TestKeyChangedInTheUI(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	fake.credentials["openai"].Values["api_key"] = "sk-by-hand-9999"
@@ -194,6 +201,7 @@ func TestKeyChangedInTheUI(t *testing.T) {
 }
 
 func TestRotateSecrets(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	assertChanges(t, apply(t, b, testSpec, backend.Options{RotateSecrets: true}),
@@ -203,6 +211,7 @@ func TestRotateSecrets(t *testing.T) {
 }
 
 func TestClearBaseURL(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	withBase := strings.Replace(testSpec, "api_key: sk-proj-abcdefgh1234",
 		`api_key: sk-proj-abcdefgh1234, base_url: "https://proxy.example.com/v1"`, 1)
@@ -213,6 +222,7 @@ func TestClearBaseURL(t *testing.T) {
 }
 
 func TestProviderChange(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	wantPlanError(t, b, strings.Replace(testSpec, "{type: openai,", "{type: anthropic,", 1), backend.Options{},
@@ -240,6 +250,7 @@ func (f *fakeProxy) addByHand(name, credential string) {
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	fake.credentials["manual"] = &Credential{Name: "manual", Values: map[string]any{}, Info: map[string]any{}}
@@ -270,6 +281,7 @@ func TestPrune(t *testing.T) {
 }
 
 func TestPruneKeepsConnectionsOthersUse(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	apply(t, b, testSpec, backend.Options{})
 	fake.addByHand("manual", "vllm")
@@ -278,6 +290,7 @@ func TestPruneKeepsConnectionsOthersUse(t *testing.T) {
 }
 
 func TestRefusesObjectsNotCreatedByKindling(t *testing.T) {
+	t.Parallel()
 	fake, b := newFakeProxy(t)
 	fake.credentials["openai"] = &Credential{Name: "openai", Values: map[string]any{"api_key": "sk-x"}}
 	fake.addByHand("chat", "openai")
@@ -290,6 +303,7 @@ func TestRefusesObjectsNotCreatedByKindling(t *testing.T) {
 }
 
 func TestMasterKey(t *testing.T) {
+	t.Parallel()
 	_, b := newFakeProxy(t)
 	b.Client.MasterKey = ""
 	wantPlanError(t, b, testSpec, backend.Options{}, "LITELLM_MASTER_KEY isn't set")
@@ -298,6 +312,7 @@ func TestMasterKey(t *testing.T) {
 }
 
 func TestAPIBase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		conn spec.Connection
 		want string
@@ -315,6 +330,7 @@ func TestAPIBase(t *testing.T) {
 }
 
 func TestFingerprint(t *testing.T) {
+	t.Parallel()
 	fp, err := fingerprint("sk-master", "key")
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +355,7 @@ func TestFingerprint(t *testing.T) {
 }
 
 func TestMaskValue(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"abc": "*****", "abcd": "*****", "sk-stub-key-0001": "sk****01"} {
 		if got := maskValue(in); got != want {
 			t.Errorf("maskValue(%q) = %q, want %q", in, got, want)

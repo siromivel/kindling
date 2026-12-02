@@ -124,8 +124,6 @@ type planner struct {
 	errs []error
 }
 
-func (p *planner) add(c backend.Change) { p.plan.Changes = append(p.plan.Changes, c) }
-
 func (p *planner) owned(kind, name, createdBy string) bool {
 	if createdBy == owner {
 		return true
@@ -141,7 +139,7 @@ func (p *planner) planSecrets() {
 		want := secretFor(p.s.Connections[name])
 		have, exists := p.secrets[name]
 		if !exists {
-			p.add(backend.Change{Action: backend.Create, Kind: "connection", Name: name, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Create, Kind: "connection", Name: name, Run: func(ctx context.Context) error {
 				created, err := p.c.CreateSecret(ctx, SecretRequest{
 					Name: name, Value: want.Value, Provider: want.Provider, AuthConfig: want.AuthConfig, CreatedBy: owner,
 				})
@@ -172,10 +170,10 @@ func (p *planner) planSecrets() {
 		if haveBase, wantBase := trimSlash(have.AuthConfig["api_base"]), trimSlash(want.AuthConfig["api_base"]); haveBase != wantBase {
 			// An empty map means "unchanged" to MLflow; a blank api_base clears it.
 			req.AuthConfig = map[string]string{"api_base": want.AuthConfig["api_base"]}
-			details = append(details, fmt.Sprintf("base_url: %s → %s", orNone(haveBase), orNone(wantBase)))
+			details = append(details, fmt.Sprintf("base_url: %s → %s", backend.OrNone(haveBase), backend.OrNone(wantBase)))
 		}
 		if len(details) > 0 {
-			p.add(backend.Change{Action: backend.Update, Kind: "connection", Name: name, Details: details, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Update, Kind: "connection", Name: name, Details: details, Run: func(ctx context.Context) error {
 				return p.c.UpdateSecret(ctx, req)
 			}})
 		}
@@ -194,7 +192,7 @@ func (p *planner) planModels() {
 
 		have, exists := p.models[name]
 		if !exists {
-			p.add(backend.Change{Action: backend.Create, Kind: "model", Name: name, Details: []string{m.Connection + "/" + m.Model}, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Create, Kind: "model", Name: name, Details: []string{m.Connection + "/" + m.Model}, Run: func(ctx context.Context) error {
 				r := req()
 				r.CreatedBy = owner
 				created, err := p.c.CreateModelDefinition(ctx, r)
@@ -209,7 +207,7 @@ func (p *planner) planModels() {
 
 		var details []string
 		if existing, ok := p.secrets[m.Connection]; !ok || existing.ID != have.SecretID {
-			details = append(details, fmt.Sprintf("connection: %s → %s", orNone(p.secretName[have.SecretID]), m.Connection))
+			details = append(details, fmt.Sprintf("connection: %s → %s", backend.OrNone(p.secretName[have.SecretID]), m.Connection))
 		}
 		if have.Provider != provider {
 			details = append(details, fmt.Sprintf("provider: %s → %s", have.Provider, provider))
@@ -219,7 +217,7 @@ func (p *planner) planModels() {
 		}
 		if len(details) > 0 {
 			id := have.ID
-			p.add(backend.Change{Action: backend.Update, Kind: "model", Name: name, Details: details, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Update, Kind: "model", Name: name, Details: details, Run: func(ctx context.Context) error {
 				r := req()
 				r.ID, r.Name, r.UpdatedBy = id, "", owner
 				return p.c.UpdateModelDefinition(ctx, r)
@@ -316,11 +314,7 @@ func describeLinks(links []link) string {
 			route = append(route, fmt.Sprintf("%s %.0f%%", l.Model, l.Weight*100))
 		}
 	}
-	s := "[" + strings.Join(route, ", ") + "]"
-	if len(fallback) > 0 {
-		s += " fallback [" + strings.Join(fallback, ", ") + "]"
-	}
-	return s
+	return backend.DescribeRouting(route, fallback)
 }
 
 func (p *planner) planEndpoints() {
@@ -347,7 +341,7 @@ func (p *planner) planEndpoints() {
 
 		have, exists := p.endpoints[name]
 		if !exists {
-			p.add(backend.Change{Action: backend.Create, Kind: "endpoint", Name: name, Details: []string{describeLinks(want)}, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Create, Kind: "endpoint", Name: name, Details: []string{describeLinks(want)}, Run: func(ctx context.Context) error {
 				r := req()
 				r.Name, r.CreatedBy = name, owner
 				return p.c.CreateEndpoint(ctx, r)
@@ -378,7 +372,7 @@ func (p *planner) planEndpoints() {
 		}
 		if len(details) > 0 {
 			id := have.ID
-			p.add(backend.Change{Action: backend.Update, Kind: "endpoint", Name: name, Details: details, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Update, Kind: "endpoint", Name: name, Details: details, Run: func(ctx context.Context) error {
 				r := req()
 				r.ID, r.UpdatedBy = id, owner
 				return p.c.UpdateEndpoint(ctx, r)
@@ -391,13 +385,7 @@ func (p *planner) planEndpoints() {
 // Dependents go first: endpoints, then models, then connections.
 func (p *planner) planPrune() {
 	prune := func(kind, name, id string, del func(context.Context, string) error) {
-		if !p.opts.Prune {
-			p.plan.Unmanaged = append(p.plan.Unmanaged, kind+" "+name)
-			return
-		}
-		p.add(backend.Change{Action: backend.Delete, Kind: kind, Name: name, Run: func(ctx context.Context) error {
-			return del(ctx, id)
-		}})
+		p.plan.Prune(p.opts, kind, name, func(ctx context.Context) error { return del(ctx, id) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.endpoints)) {
 		if x := p.endpoints[name]; x.CreatedBy == owner && !has(p.s.Endpoints, name) {
@@ -434,10 +422,3 @@ func has[V any](m map[string]V, key string) bool {
 }
 
 func trimSlash(s string) string { return strings.TrimRight(s, "/") }
-
-func orNone(s string) string {
-	if s == "" {
-		return "(none)"
-	}
-	return s
-}

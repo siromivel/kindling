@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,10 +33,7 @@ func TestIntegrationLiteLLM(t *testing.T) {
 	specPath, envPath := filepath.Join(dir, "kindling.yaml"), filepath.Join(dir, ".env")
 	writeSpec := func(yaml string) {
 		t.Helper()
-		yaml = strings.NewReplacer("STUB_PORT", fmt.Sprint(stub.port), "DEAD_PORT", fmt.Sprint(deadPort)).Replace(yaml)
-		if err := os.WriteFile(specPath, []byte(yaml), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeSpecFile(t, specPath, yaml, stub.port, deadPort)
 	}
 	writeSpec(litellmSpec)
 	if err := runInit([]string{"-dir", dir}); err != nil {
@@ -97,7 +93,7 @@ func TestIntegrationLiteLLM(t *testing.T) {
 	api("POST", "/key/generate", map[string]any{"models": []string{"single", "split", "resilient", "quiet"}}, &key)
 	chat := func(t *testing.T, endpoint string) string {
 		t.Helper()
-		return chatAt(t, baseURL+"/v1", key.Key, endpoint)
+		return chatAt(t, baseURL, key.Key, endpoint)
 	}
 
 	t.Run("needs a key", func(t *testing.T) {
@@ -169,7 +165,7 @@ func TestIntegrationLiteLLM(t *testing.T) {
 	})
 
 	t.Run("edge", func(t *testing.T) {
-		edgeURL := fmt.Sprintf("http://localhost:%d/v1", edgePort)
+		edgeURL := fmt.Sprintf("http://localhost:%d", edgePort)
 		for range 2 {
 			if got := chatAt(t, edgeURL, key.Key, "single"); got != "model-a" {
 				t.Errorf("edge answered from %q", got)
@@ -177,13 +173,7 @@ func TestIntegrationLiteLLM(t *testing.T) {
 		}
 		// The client's key is passed on, so a bad one is refused even for
 		// a cached prompt.
-		req, _ := http.NewRequest("POST", edgeURL+"/chat/completions",
-			strings.NewReader(`{"model":"single","messages":[{"role":"user","content":"hi"}]}`))
-		req.Header.Set("Authorization", "Bearer sk-wrong")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		resp := postChat(t, edgeURL, "sk-wrong", "single", "hi", false)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("edge with a bad key: HTTP %d, want 401", resp.StatusCode)

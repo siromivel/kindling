@@ -3,21 +3,7 @@
 {{- template "edge-header" .}}
 
 services:
-  postgres:
-    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE in .env}
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-litellm}
-      POSTGRES_USER: ${POSTGRES_USER:-litellm}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    volumes:
-      # Postgres 18+ keeps versioned data directories under /var/lib/postgresql.
-      - pgdata:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
+{{- template "postgres" .}}
 
   litellm:
     image: ${LITELLM_IMAGE:?set LITELLM_IMAGE in .env}

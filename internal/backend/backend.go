@@ -75,6 +75,36 @@ type Plan struct {
 	Unmanaged []string
 }
 
+// Add appends a change.
+func (p *Plan) Add(c Change) { p.Changes = append(p.Changes, c) }
+
+// Prune deletes a kindling-created object that's no longer in the spec, or
+// only lists it when opts doesn't ask for pruning.
+func (p *Plan) Prune(opts Options, kind, name string, del func(context.Context) error) {
+	if !opts.Prune {
+		p.Unmanaged = append(p.Unmanaged, kind+" "+name)
+		return
+	}
+	p.Add(Change{Action: Delete, Kind: kind, Name: name, Run: del})
+}
+
+// DescribeRouting formats an endpoint's routes and fallbacks for plan output.
+func DescribeRouting(route, fallback []string) string {
+	s := "[" + strings.Join(route, ", ") + "]"
+	if len(fallback) > 0 {
+		s += " fallback [" + strings.Join(fallback, ", ") + "]"
+	}
+	return s
+}
+
+// OrNone formats a value that may be unset for plan output.
+func OrNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
 // Apply runs the plan's changes in order, stopping at the first failure.
 func (p *Plan) Apply(ctx context.Context, progress func(Change)) error {
 	for _, c := range p.Changes {

@@ -96,8 +96,6 @@ type planner struct {
 	errs []error
 }
 
-func (p *planner) add(c backend.Change) { p.plan.Changes = append(p.plan.Changes, c) }
-
 func (p *planner) notOwned(kind, name string) {
 	p.errs = append(p.errs, fmt.Errorf(
 		"%s %q already exists in LiteLLM but wasn't created by kindling; rename it in kindling.yaml or delete it in the LiteLLM UI",
@@ -120,7 +118,7 @@ func (p *planner) planCredentials() {
 
 		have, exists := p.credentials[name]
 		if !exists {
-			p.add(backend.Change{Action: backend.Create, Kind: "connection", Name: name, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Create, Kind: "connection", Name: name, Run: func(ctx context.Context) error {
 				fp, err := fingerprint(p.c.MasterKey, key)
 				if err != nil {
 					return err
@@ -151,29 +149,29 @@ func (p *planner) planCredentials() {
 		// LiteLLM merges updates into what's stored.
 		update := Credential{Name: name, Values: map[string]any{}, Info: map[string]any{}}
 		var details []string
-		changed := str(have.Values, "api_key") != maskValue(key) || !fingerprintMatches(str(have.Info, infoFingerprint), p.c.MasterKey, key)
-		if changed || p.opts.RotateSecrets {
-			fp, err := fingerprint(p.c.MasterKey, key)
-			if err != nil {
-				p.errs = append(p.errs, fmt.Errorf("connection %q: %w", name, err))
-				continue
-			}
-			update.Values["api_key"] = key
-			update.Info[infoFingerprint] = fp
-			if p.opts.RotateSecrets {
-				details = append(details, "credentials re-sent")
-			} else {
-				details = append(details, "credentials changed")
-			}
+		resend := true
+		if p.opts.RotateSecrets {
+			details = append(details, "credentials re-sent")
+		} else if str(have.Values, "api_key") != maskValue(key) || !fingerprintMatches(str(have.Info, infoFingerprint), p.c.MasterKey, key) {
+			details = append(details, "credentials changed")
+		} else {
+			resend = false
 		}
 		if was := str(have.Values, "api_base"); was != base {
 			// A blank api_base means the provider's default; null would mean
 			// "unchanged".
 			update.Values["api_base"] = base
-			details = append(details, fmt.Sprintf("base_url: %s → %s", orNone(was), orNone(base)))
+			details = append(details, fmt.Sprintf("base_url: %s → %s", backend.OrNone(was), backend.OrNone(base)))
 		}
 		if len(details) > 0 {
-			p.add(backend.Change{Action: backend.Update, Kind: "connection", Name: name, Details: details, Run: func(ctx context.Context) error {
+			p.plan.Add(backend.Change{Action: backend.Update, Kind: "connection", Name: name, Details: details, Run: func(ctx context.Context) error {
+				if resend {
+					fp, err := fingerprint(p.c.MasterKey, key)
+					if err != nil {
+						return err
+					}
+					update.Values["api_key"], update.Info[infoFingerprint] = key, fp
+				}
 				return p.c.UpdateCredential(ctx, update)
 			}})
 		}
@@ -216,11 +214,7 @@ func describe(ds []Deployment) string {
 			route = append(route, fmt.Sprintf("%s %.0f%%", d.Info.Model, d.Params.Weight))
 		}
 	}
-	s := "[" + strings.Join(route, ", ") + "]"
-	if len(fallback) > 0 {
-		s += " fallback [" + strings.Join(fallback, ", ") + "]"
-	}
-	return s
+	return backend.DescribeRouting(route, fallback)
 }
 
 // orderLike sorts deployments (LiteLLM returns them in no particular order)
@@ -254,17 +248,7 @@ func (p *planner) planEndpoints() {
 		}
 		orderLike(have, want)
 
-		byModel := map[string]Deployment{}
-		var remove []Deployment
-		for _, d := range have {
-			_, dup := byModel[d.Info.Model]
-			wanted := slices.ContainsFunc(want, func(w Deployment) bool { return w.Info.Model == d.Info.Model })
-			if dup || !wanted {
-				remove = append(remove, d)
-				continue
-			}
-			byModel[d.Info.Model] = d
-		}
+		extra := slices.Clone(have) // not matched to a wanted deployment yet
 
 		// Removals come last, so the endpoint always has something to serve.
 		var steps []func(context.Context) error
@@ -273,23 +257,25 @@ func (p *planner) planEndpoints() {
 			details = append(details, was+" → "+now)
 		}
 		for _, w := range want {
-			h, exists := byModel[w.Info.Model]
-			if !exists {
+			i := slices.IndexFunc(extra, func(d Deployment) bool { return d.Info.Model == w.Info.Model })
+			if i < 0 {
 				steps = append(steps, func(ctx context.Context) error { return p.c.CreateDeployment(ctx, w) })
 				continue
 			}
+			h := extra[i]
+			extra = slices.Delete(extra, i, i+1)
 			if h.Params == w.Params {
 				continue
 			}
 			steps = append(steps, func(ctx context.Context) error { return p.c.UpdateDeployment(ctx, h.Info.ID, w.Params) })
 			if h.Params.Credential != w.Params.Credential {
-				details = append(details, fmt.Sprintf("%s connection: %s → %s", w.Info.Model, orNone(h.Params.Credential), w.Params.Credential))
+				details = append(details, fmt.Sprintf("%s connection: %s → %s", w.Info.Model, backend.OrNone(h.Params.Credential), w.Params.Credential))
 			}
 			if h.Params.Model != w.Params.Model {
 				details = append(details, fmt.Sprintf("%s model: %s → %s", w.Info.Model, h.Params.Model, w.Params.Model))
 			}
 		}
-		for _, d := range remove {
+		for _, d := range extra {
 			steps = append(steps, func(ctx context.Context) error { return p.c.DeleteDeployment(ctx, d.Info.ID) })
 		}
 		if len(steps) == 0 {
@@ -314,20 +300,13 @@ func (p *planner) planEndpoints() {
 			}
 			return nil
 		}
-		p.add(c)
+		p.plan.Add(c)
 	}
 }
 
 // planPrune handles kindling-created objects that were removed from the spec.
 // Endpoints go before the connections they use.
 func (p *planner) planPrune() {
-	prune := func(kind, name string, del func(context.Context) error) {
-		if !p.opts.Prune {
-			p.plan.Unmanaged = append(p.plan.Unmanaged, kind+" "+name)
-			return
-		}
-		p.add(backend.Change{Action: backend.Delete, Kind: kind, Name: name, Run: del})
-	}
 	for _, name := range slices.Sorted(maps.Keys(p.endpoints)) {
 		if _, ok := p.s.Endpoints[name]; ok {
 			continue
@@ -342,7 +321,7 @@ func (p *planner) planPrune() {
 		if len(ids) == 0 {
 			continue
 		}
-		prune("endpoint", name, func(ctx context.Context) error {
+		p.plan.Prune(p.opts, "endpoint", name, func(ctx context.Context) error {
 			for _, id := range ids {
 				if err := p.c.DeleteDeployment(ctx, id); err != nil {
 					return err
@@ -361,7 +340,7 @@ func (p *planner) planPrune() {
 				"can't prune connection %q: model %q, which wasn't created by kindling, uses it in LiteLLM", name, user))
 			continue
 		}
-		prune("connection", name, func(ctx context.Context) error { return p.c.DeleteCredential(ctx, name) })
+		p.plan.Prune(p.opts, "connection", name, func(ctx context.Context) error { return p.c.DeleteCredential(ctx, name) })
 	}
 }
 
@@ -375,11 +354,4 @@ func (p *planner) unownedUser(credential string) string {
 		}
 	}
 	return ""
-}
-
-func orNone(s string) string {
-	if s == "" {
-		return "(none)"
-	}
-	return s
 }

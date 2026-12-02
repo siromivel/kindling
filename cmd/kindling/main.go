@@ -311,15 +311,17 @@ func runInit(args []string) error {
 	specPath, envPath := filepath.Join(*dir, "kindling.yaml"), filepath.Join(*dir, ".env")
 	// Everything written has to be for one router, so a kindling.yaml that
 	// will be kept decides which.
-	typ := *routerType
-	if existing, err := readSpec(specPath, envPath); err == nil {
-		if replaced := *force && !*composeOnly; typ == "" {
-			typ = existing.Router.Type
-		} else if typ != existing.Router.Type && !replaced {
-			return fmt.Errorf("%s already has router.type %s; use another -dir to set up %s", specPath, existing.Router.Type, typ)
+	typ, replace := *routerType, *force && !*composeOnly
+	existing, err := readSpec(specPath, envPath)
+	switch {
+	case err != nil:
+		if !replace && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) && (!*force || *composeOnly) {
-		return err
+	case typ == "":
+		typ = existing.Router.Type
+	case typ != existing.Router.Type && !replace:
+		return fmt.Errorf("%s already has router.type %s; use another -dir to set up %s", specPath, existing.Router.Type, typ)
 	}
 	if typ == "" {
 		typ = "mlflow"

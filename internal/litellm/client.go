@@ -20,16 +20,6 @@ type Client struct {
 	MasterKey string
 }
 
-// APIError is an error response from LiteLLM.
-type APIError struct {
-	Status  int
-	Message string
-}
-
-func (e *APIError) Error() string {
-	return fmt.Sprintf("litellm: %s (HTTP %d)", e.Message, e.Status)
-}
-
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	if c.MasterKey == "" {
 		return errors.New("LITELLM_MASTER_KEY isn't set; kindling needs it, in the environment or .env, to manage LiteLLM")
@@ -61,7 +51,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		return &APIError{Status: resp.StatusCode, Message: errorMessage(data)}
+		return fmt.Errorf("litellm: %s (HTTP %d)", errorMessage(data), resp.StatusCode)
 	}
 	if out == nil {
 		return nil

@@ -318,6 +318,9 @@ func runInit(args []string) error {
 		if !replace && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	case existing.Router.Type == "":
+		// The kindling.yaml doesn't pick a router yet, so -router (or the
+		// default) does.
 	case typ == "":
 		typ = existing.Router.Type
 	case typ != existing.Router.Type && !replace:

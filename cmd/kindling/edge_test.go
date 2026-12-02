@@ -162,6 +162,19 @@ func TestInitLiteLLM(t *testing.T) {
 	}
 }
 
+// A kindling.yaml with no router.type doesn't pick a router, so -router does.
+func TestInitSpecWithoutRouterType(t *testing.T) {
+	dir := t.TempDir()
+	noType := strings.Replace(cacheOnly, "router: {type: mlflow}\n", "", 1)
+	os.WriteFile(filepath.Join(dir, "kindling.yaml"), []byte(noType), 0o644)
+	if err := runInit([]string{"-dir", dir, "-router", "litellm"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(composeServices(t, dir), " "); got != "edge litellm postgres" {
+		t.Errorf("services = %s", got)
+	}
+}
+
 // -force replaces a kindling.yaml that doesn't parse; without it, that's an error.
 func TestInitForceReplacesBrokenSpec(t *testing.T) {
 	dir := t.TempDir()

@@ -330,6 +330,9 @@ func runInit(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkKeptEnv(envPath, typ, rt); err != nil {
+		return err
+	}
 	env, err := initialEnv(rt)
 	if err != nil {
 		return err
@@ -388,6 +391,40 @@ func readSpec(path, envPath string) (*spec.Spec, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	return s, nil
+}
+
+// checkKeptEnv refuses to set up a router next to an .env made for another
+// one. init never changes an existing .env, and each router's .env has its
+// own secrets, image pins and database name, so the stack wouldn't start.
+//
+// This is a deliberate choice, not a gap: the alternative is for init to add
+// the new router's settings to the kept .env. That means deciding what to do
+// with the old router's settings, with values both routers use but set
+// differently (POSTGRES_DB, POSTGRES_USER), and with the old Postgres volume,
+// which holds the other router's database and password. Revisit it if
+// switching a directory between routers turns out to be a real need.
+func checkKeptEnv(envPath, typ string, rt router) error {
+	if _, err := os.Stat(envPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	// Only the file counts: a value exported in one shell is gone when the
+	// stack restarts from another.
+	kept, err := spec.ReadDotenv(envPath)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, s := range rt.files.Secrets {
+		if kept[s.Key] == "" {
+			missing = append(missing, s.Key)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s has no %s, which %s needs, so it was likely made for another router; "+
+		"kindling init never changes .env, so use another -dir, or move .env aside and copy your API keys into the new one",
+		envPath, strings.Join(missing, ", "), typ)
 }
 
 // initialEnv fills the router's env.example with fresh secrets and the

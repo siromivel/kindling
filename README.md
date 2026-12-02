@@ -89,6 +89,13 @@ request) is on by default; set `usage_tracking: false` on an endpoint to turn it
 `kindling init -compose` rewrites only `docker-compose.yaml` to match `kindling.yaml`,
 e.g. after adding a middleware section.
 
+`kindling init -force` replaces `kindling.yaml` and `docker-compose.yaml` but keeps `.env`.
+Since each router's `.env` has its own secrets, image pins and database name, `init`
+refuses to set up a router next to an `.env` made for another one. To switch a
+directory's router, move `.env` aside first and copy your API keys into the new one.
+The old Postgres volume still holds the other router's database, so a fresh directory
+is usually simpler.
+
 ## Middleware
 
 The edge (`kindling serve`) is an OpenAI-compatible proxy in front of the router. It

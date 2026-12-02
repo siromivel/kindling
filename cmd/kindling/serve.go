@@ -92,8 +92,10 @@ type edge struct {
 // newEdge builds the proxy and a chain per endpoint from the spec's
 // middleware section.
 func newEdge(s *spec.Spec, opts edgeOptions) (*edge, error) {
-	// The edge needs only the router's URLs, so the backend gets no settings.
-	b, err := newBackend(s, spec.Env{})
+	// The edge needs only the router's URLs. A nil env gives the backend no
+	// settings, not even from the process environment, so the edge never
+	// holds a router admin key.
+	b, err := newBackend(s, nil)
 	if err != nil {
 		return nil, err
 	}

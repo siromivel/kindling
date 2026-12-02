@@ -1,6 +1,7 @@
 package litellm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/siromivel/kindling/internal/backend"
@@ -28,9 +30,14 @@ type Backend struct {
 }
 
 // New returns a backend for the spec's router. The master key comes from env;
-// only Plan needs it.
+// only Plan needs it. A nil env means no settings at all, not even from the
+// process environment, so the edge, which builds its backend that way, never
+// holds the master key.
 func New(s *spec.Spec, env spec.Env) *Backend {
-	key, _ := env.Lookup("LITELLM_MASTER_KEY")
+	var key string
+	if env != nil {
+		key, _ = env.Lookup("LITELLM_MASTER_KEY")
+	}
 	return &Backend{Client: &Client{
 		BaseURL:   s.Router.URL,
 		HTTP:      &http.Client{Timeout: 30 * time.Second},
@@ -111,7 +118,32 @@ func str(m map[string]any, key string) string {
 	return v
 }
 
+// unchangedKeys reports which connections' keys match what LiteLLM stores.
+// Each check is a slow hash (see fingerprint), so they run in parallel, and
+// only for keys whose mask already matches.
+func (p *planner) unchangedKeys() map[string]bool {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	same := map[string]bool{}
+	for _, name := range p.s.ConnectionNames() {
+		have, exists := p.credentials[name]
+		key := apiKey(p.s.Connections[name])
+		if !exists || p.opts.RotateSecrets || str(have.Values, "api_key") != maskValue(key) {
+			continue
+		}
+		wg.Go(func() {
+			ok := fingerprintMatches(str(have.Info, infoFingerprint), p.c.MasterKey, key)
+			mu.Lock()
+			same[name] = ok
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return same
+}
+
 func (p *planner) planCredentials() {
+	unchanged := p.unchangedKeys()
 	for _, name := range p.s.ConnectionNames() {
 		conn := p.s.Connections[name]
 		key, base, prov := apiKey(conn), apiBase(conn), provider(conn)
@@ -152,7 +184,7 @@ func (p *planner) planCredentials() {
 		resend := true
 		if p.opts.RotateSecrets {
 			details = append(details, "credentials re-sent")
-		} else if str(have.Values, "api_key") != maskValue(key) || !fingerprintMatches(str(have.Info, infoFingerprint), p.c.MasterKey, key) {
+		} else if !unchanged[name] {
 			details = append(details, "credentials changed")
 		} else {
 			resend = false
@@ -228,8 +260,8 @@ func orderLike(ds, want []Deployment) {
 		return i
 	}
 	slices.SortStableFunc(ds, func(a, b Deployment) int {
-		if a.Params.Order != b.Params.Order {
-			return int(a.Params.Order - b.Params.Order)
+		if c := cmp.Compare(a.Params.Order, b.Params.Order); c != 0 {
+			return c
 		}
 		if ra, rb := rank(a), rank(b); ra != rb {
 			return ra - rb
@@ -337,7 +369,7 @@ func (p *planner) planPrune() {
 		// LiteLLM would delete it anyway and leave those models broken.
 		if user := p.unownedUser(name); user != "" && p.opts.Prune {
 			p.errs = append(p.errs, fmt.Errorf(
-				"can't prune connection %q: model %q, which wasn't created by kindling, uses it in LiteLLM", name, user))
+				"can't prune connection %q: model group %q in LiteLLM, which wasn't created by kindling, uses it", name, user))
 			continue
 		}
 		p.plan.Prune(p.opts, "connection", name, func(ctx context.Context) error { return p.c.DeleteCredential(ctx, name) })

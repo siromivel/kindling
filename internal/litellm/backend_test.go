@@ -286,7 +286,7 @@ func TestPruneKeepsConnectionsOthersUse(t *testing.T) {
 	apply(t, b, testSpec, backend.Options{})
 	fake.addByHand("manual", "vllm")
 	wantPlanError(t, b, smallSpec, backend.Options{Prune: true},
-		`can't prune connection "vllm": model "manual", which wasn't created by kindling, uses it`)
+		`can't prune connection "vllm": model group "manual" in LiteLLM, which wasn't created by kindling, uses it`)
 }
 
 func TestRefusesObjectsNotCreatedByKindling(t *testing.T) {
@@ -360,5 +360,18 @@ func TestMaskValue(t *testing.T) {
 		if got := maskValue(in); got != want {
 			t.Errorf("maskValue(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The edge builds its backend with a nil env, so it never holds the master
+// key, even one set in its process environment.
+func TestNewWithoutSettings(t *testing.T) {
+	t.Setenv("LITELLM_MASTER_KEY", "sk-from-process")
+	s := &spec.Spec{Router: spec.Router{URL: "http://litellm:4000"}}
+	if key := New(s, nil).Client.MasterKey; key != "" {
+		t.Errorf("New(nil env) has master key %q", key)
+	}
+	if key := New(s, spec.Env{}).Client.MasterKey; key != "sk-from-process" {
+		t.Errorf("New(env) has master key %q, want the process environment's", key)
 	}
 }

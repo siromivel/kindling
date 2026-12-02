@@ -127,11 +127,35 @@ func TestInitLiteLLM(t *testing.T) {
 			t.Errorf("init %v over a litellm kindling.yaml: %v", args, err)
 		}
 	}
+
+	// init never changes .env, so it refuses to switch routers while the old
+	// router's .env is there, with or without the kindling.yaml.
+	specBefore, _ := os.ReadFile(filepath.Join(dir, "kindling.yaml"))
+	stray := t.TempDir()
+	envBefore, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	os.WriteFile(filepath.Join(stray, ".env"), envBefore, 0o600)
+	for _, args := range [][]string{{"-dir", dir, "-router", "mlflow", "-force"}, {"-dir", stray}} {
+		if err := runInit(args); err == nil || !strings.Contains(err.Error(), "has no MLFLOW_CRYPTO_KEK_PASSPHRASE, which mlflow needs") {
+			t.Errorf("init %v next to a litellm .env: %v", args, err)
+		}
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "kindling.yaml")); string(after) != string(specBefore) {
+		t.Error("a refused init changed kindling.yaml")
+	}
+	if _, err := os.Stat(filepath.Join(stray, "kindling.yaml")); err == nil {
+		t.Error("a refused init wrote kindling.yaml")
+	}
+
+	// With .env out of the way, -force switches routers.
+	os.Remove(filepath.Join(dir, ".env"))
 	if err := runInit([]string{"-dir", dir, "-router", "mlflow", "-force"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(composeServices(t, dir), " "); got != "mlflow postgres" {
 		t.Errorf("services after -force = %s", got)
+	}
+	if env, _ := spec.ReadDotenv(filepath.Join(dir, ".env")); env["MLFLOW_CRYPTO_KEK_PASSPHRASE"] == "" || env["MLFLOW_IMAGE"] == "" {
+		t.Error(".env after switching to mlflow lacks its settings")
 	}
 	if err := runInit([]string{"-dir", t.TempDir(), "-router", "nope"}); err == nil || !strings.Contains(err.Error(), "supported: litellm, mlflow") {
 		t.Errorf("unknown router: %v", err)
